@@ -90,14 +90,15 @@ dialog::backdrop{background:rgba(4,18,13,.72);backdrop-filter:blur(3px)}
 .glue label{display:block;font-weight:600;font-size:15px;margin-bottom:8px;color:#4a2520}
 .glue textarea{width:100%;min-height:72px;resize:vertical;background:#fffaf0;color:#2a1412;border-color:#d9c393}
 .glue .row{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
-.whole{position:relative;overflow:hidden;margin:18px 0 0;padding:18px 20px;border-radius:14px;background:linear-gradient(160deg,#b72534,var(--red2));color:var(--ink)}
-.whole::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,#2f9466,#145a3c);opacity:0;transition:opacity .6s}
+.whole{position:relative;overflow:hidden;margin:18px 0 0;padding:18px 20px;border-radius:14px;color:var(--ink);--from:linear-gradient(160deg,#b72534,var(--red2));--to:linear-gradient(160deg,#2f9466,#145a3c);background:var(--from)}
+.whole.base-green{--from:linear-gradient(160deg,#2f9466,#145a3c);--to:linear-gradient(160deg,#b72534,var(--red2))}
+.whole::before{content:"";position:absolute;inset:0;background:var(--to);opacity:0;transition:opacity .7s}
 .whole>*{position:relative}
 .whole.good::before{opacity:1}
-.whole.pop{animation:pop .6s cubic-bezier(.3,1.6,.5,1)}
-@keyframes pop{0%{transform:scale(.96)}60%{transform:scale(1.035)}100%{transform:scale(1)}}
+.whole.pop{animation:pop .9s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pop{0%{transform:scale(.94);box-shadow:0 0 0 0 rgba(228,182,83,.9)}50%{transform:scale(1.06);box-shadow:0 0 0 14px rgba(228,182,83,0)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(228,182,83,0)}}
 .whole .ok svg{width:16px;height:16px;vertical-align:-3px;margin-right:6px;color:var(--gold)}
-.fx{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:20px;z-index:5}
+.fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:50}
 .fx svg{position:absolute;left:0;top:0;width:var(--s);height:var(--s);will-change:transform,opacity}
 .whole blockquote{margin:0;font:italic 500 21px/1.35 Fraunces,serif}
 .whole figcaption{margin-top:8px;color:var(--gold);font-size:15px}
@@ -282,10 +283,11 @@ function openDoor(btn) {
   if (!isOpenable(c)) { btn.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches && btn.animate([{transform: "translateX(0)"}, {transform: "translateX(-5px)"}, {transform: "translateX(5px)"}, {transform: "translateX(0)"}], {duration: 300}); toast("Encore un peu de patience : cette case s'ouvre le " + fmtDay(c.day) + "."); return; }
   const list = opened(), first = !list.includes(c.id);
   if (first) { list.push(c.id); store.set("open2." + me.p, list); btn.classList.add("open"); btn.querySelector(".v").textContent = decryptCell(c).v; btn.querySelector(".tag")?.remove(); }
-  setTimeout(() => showDialog(c), first && !matchMedia("(prefers-reduced-motion: reduce)").matches ? 650 : 0);
+  const base = btn.classList.contains("c2") ? "green" : "red";
+  setTimeout(() => showDialog(c, base), first && !matchMedia("(prefers-reduced-motion: reduce)").matches ? 650 : 0);
 }
 
-function showDialog(c) {
+function showDialog(c, base = "red") {
   const q = decryptCell(c), other = NAMES[me.p === "t" ? "m" : "t"], body = document.getElementById("dlgBody");
   const label = c.day ? fmtDay(c.day) : "Case d'essai " + c.id.slice(1);
   body.innerHTML = `<button class="x" aria-label="Fermer">×</button>
@@ -311,12 +313,13 @@ function showDialog(c) {
     const res = body.querySelector("#res");
     res.innerHTML = `<figure class="whole"><blockquote></blockquote><figcaption></figcaption><p class="ok"></p></figure>`;
     const fig = res.querySelector(".whole");
+    if (base === "green") fig.classList.add("base-green");
     res.querySelector("blockquote").textContent = "«\u00a0" + full + "\u00a0»";
     res.querySelector("figcaption").textContent = good ? "— " + q.a + (q.s ? ", " + q.s : "") : "";
     const ok = res.querySelector(".ok");
     if (good) { ok.innerHTML = '<svg><use href="#o-check"/></svg>'; ok.append("Les deux moitiés s'emboîtent parfaitement."); }
     else ok.textContent = "Presque… l'auteur se dévoile quand les deux moitiés correspondent mot pour mot.";
-    if (good && fresh) { requestAnimationFrame(() => { fig.classList.add("good", "pop"); celebrate(fig); }); }
+    if (good && fresh) { setTimeout(() => { fig.classList.add("good", "pop"); celebrate(fig); }, 280); }
     else if (good) fig.classList.add("good");
   };
   body.querySelector("#go").onclick = () => glue(true);
@@ -330,25 +333,48 @@ function showDialog(c) {
 /* ---------- célébration : étoiles et flocons ---------- */
 function celebrate(fig) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const host = document.getElementById("dlgBody"), fx = document.createElement("div");
+  const host = document.getElementById("dlg"), fx = document.createElement("div");
   fx.className = "fx"; host.append(fx);
-  const hb = host.getBoundingClientRect(), fb = fig.getBoundingClientRect();
-  const cx = fb.left - hb.left + fb.width / 2, cy = fb.top - hb.top + fb.height / 2;
-  const kinds = [["o-star", "#e4b653"], ["o-star", "#ffe39a"], ["o-flake", "#ffffff"], ["o-flake", "#cfe9ff"], ["o-star", "#e23b48"]];
-  const n = 46, anims = [];
-  for (let i = 0; i < n; i++) {
-    const [id, col] = kinds[i % kinds.length], size = 10 + Math.random() * 16;
+  const W = innerWidth, H = innerHeight, fb = fig.getBoundingClientRect();
+  const cx = fb.left + fb.width / 2, cy = fb.top + fb.height / 2;
+  const kinds = [["o-star", "#e4b653"], ["o-star", "#ffe39a"], ["o-flake", "#ffffff"], ["o-flake", "#cfe9ff"], ["o-star", "#ff5a66"], ["o-star", "#7fe0a8"]];
+  const anims = [], R = Math.random;
+  const add = (id, col, size, frames, opts) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     el.style.setProperty("--s", size + "px"); el.style.color = col;
+    el.style.filter = `drop-shadow(0 0 ${Math.round(size / 4)}px ${col})`;
     el.innerHTML = `<use href="#${id}"/>`; fx.append(el);
-    const ang = Math.random() * Math.PI * 2, dist = 90 + Math.random() * 170;
-    const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist * .75 - 40, fall = 120 + Math.random() * 160, rot = (Math.random() - .5) * 720;
+    anims.push(el.animate(frames, Object.assign({easing: "cubic-bezier(.2,.7,.4,1)", fill: "forwards"}, opts)));
+  };
+  // 1. grande étoile qui éclot au centre du bloc
+  const big = Math.min(220, W * .5);
+  add("o-star", "#ffd36b", big, [
+    {transform: `translate(${cx - big / 2}px,${cy - big / 2}px) scale(.1) rotate(-40deg)`, opacity: 0},
+    {transform: `translate(${cx - big / 2}px,${cy - big / 2}px) scale(1.15) rotate(10deg)`, opacity: 1, offset: .35},
+    {transform: `translate(${cx - big / 2}px,${cy - big / 2}px) scale(1.4) rotate(25deg)`, opacity: 0}
+  ], {duration: 1600, easing: "ease-out"});
+  // 2. gerbe d'étoiles et de flocons
+  for (let i = 0; i < 70; i++) {
+    const [id, col] = kinds[i % kinds.length], size = 16 + R() * 26;
+    const ang = R() * Math.PI * 2, dist = Math.max(W, H) * (.25 + R() * .45);
+    const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist * .8 - 60, fall = 160 + R() * 260, rot = (R() - .5) * 900;
     const x0 = cx - size / 2, y0 = cy - size / 2;
-    anims.push(el.animate([
+    add(id, col, size, [
       {transform: `translate(${x0}px,${y0}px) scale(.2) rotate(0deg)`, opacity: 0},
-      {transform: `translate(${x0 + dx * .6}px,${y0 + dy * .6}px) scale(1.1) rotate(${rot * .4}deg)`, opacity: 1, offset: .25},
+      {transform: `translate(${x0 + dx * .65}px,${y0 + dy * .65}px) scale(1.15) rotate(${rot * .4}deg)`, opacity: 1, offset: .22},
+      {transform: `translate(${x0 + dx}px,${y0 + dy + fall * .5}px) scale(1) rotate(${rot * .75}deg)`, opacity: 1, offset: .6},
       {transform: `translate(${x0 + dx}px,${y0 + dy + fall}px) scale(.8) rotate(${rot}deg)`, opacity: 0}
-    ], {duration: 1500 + Math.random() * 1100, delay: Math.random() * 180, easing: "cubic-bezier(.2,.7,.4,1)", fill: "forwards"}));
+    ], {duration: 2600 + R() * 1400, delay: R() * 250});
+  }
+  // 3. neige dorée qui tombe sur tout l'écran
+  for (let i = 0; i < 60; i++) {
+    const [id, col] = kinds[(i * 7) % kinds.length], size = 12 + R() * 22, x = R() * W, sway = (R() - .5) * 120, rot = (R() - .5) * 540;
+    add(id, col, size, [
+      {transform: `translate(${x}px,${-size - 20}px) rotate(0deg)`, opacity: 0},
+      {transform: `translate(${x + sway * .5}px,${H * .3}px) rotate(${rot * .3}deg)`, opacity: 1, offset: .15},
+      {transform: `translate(${x - sway * .5}px,${H * .7}px) rotate(${rot * .7}deg)`, opacity: 1, offset: .75},
+      {transform: `translate(${x + sway}px,${H + 40}px) rotate(${rot}deg)`, opacity: 0}
+    ], {duration: 3800 + R() * 2200, delay: 300 + R() * 1600, easing: "linear"});
   }
   Promise.all(anims.map(a => a.finished)).then(() => fx.remove(), () => fx.remove());
 }
