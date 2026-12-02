@@ -61,6 +61,11 @@ jobs:
           sed -i "s#^const PUSH = \"[^\"]*\";#const PUSH = \"$URL\";#" sw.js
           sed -i "s#const PUSH = \"[^\"]*\";#const PUSH = \"$URL\";#" index.html
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f push/diag.txt ]; then
+            T=$(tr -d '[:space:]' < push/diag.txt)
+            curl -s -X POST "$URL/diag" -d "{\"test\":\"$T\"}" > push/diag-result.enc.json || true
+            git add push/diag-result.enc.json
+          fi
           git add push/url.txt sw.js index.html
           git commit -m "Serveur de notifications en ligne : $URL" || true
           git push
