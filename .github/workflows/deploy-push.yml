@@ -18,13 +18,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - name: Vérifier les secrets
+      - name: Clé Cloudflare (CLOUDFLARE_API_TOKEN)
         run: |
-          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
-            echo "État : secrets manquants (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)" > push/status.txt
-            echo "::error::Secrets Cloudflare manquants"; exit 1
-          fi
-          curl -sf -H "Authorization: Bearer $CF_TOKEN" "$API/user/tokens/verify" | jq -e '.success' >/dev/null || { echo "::error::Jeton Cloudflare invalide"; exit 1; }
+          [ -n "$CF_TOKEN" ] || { echo "::error::Secret CLOUDFLARE_API_TOKEN absent"; exit 1; }
+          curl -s -H "Authorization: Bearer $CF_TOKEN" "$API/user/tokens/verify" | jq -e '.success and .result.status=="active"' >/dev/null || { echo "::error::Clé Cloudflare refusée"; exit 1; }
+      - name: Identifiant du compte (CLOUDFLARE_ACCOUNT_ID)
+        run: |
+          [ -n "$CF_ACCOUNT" ] || { echo "::error::Secret CLOUDFLARE_ACCOUNT_ID absent"; exit 1; }
+          curl -s -H "Authorization: Bearer $CF_TOKEN" "$API/accounts/$CF_ACCOUNT" | jq -e '.success' >/dev/null || { echo "::error::Identifiant de compte inconnu ou non autorisé pour cette clé"; exit 1; }
       - name: Sous-domaine workers.dev
         run: |
           SUB=$(curl -s -H "Authorization: Bearer $CF_TOKEN" "$API/accounts/$CF_ACCOUNT/workers/subdomain" | jq -r '.result.subdomain // empty')
