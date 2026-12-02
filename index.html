@@ -652,8 +652,24 @@ document.getElementById("instNo").onclick = () => { store.set("noinstall", true)
 addEventListener("appinstalled", () => { document.getElementById("install").hidden = true; });
 showInstall();
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1")) navigator.serviceWorker.register("sw.js").catch(() => {});
+/* ---------- mise à jour automatique : recharge l'app quand une nouvelle version est en ligne ---------- */
+const BUILD = "2431cb9a8526";
+let updChecked = 0;
+function checkUpdate() {
+  if (Date.now() - updChecked < 60000 || location.protocol !== "https:") return;
+  updChecked = Date.now();
+  fetch("version.txt?" + Date.now(), {cache: "no-store"}).then(r => r.ok ? r.text() : "").then(v => {
+    v = v.trim(); if (!v || v === BUILD) return;
+    navigator.serviceWorker?.getRegistration().then(r => r && r.update()).catch(() => {});
+    const go = () => location.reload();
+    const dlg = document.getElementById("dlg");
+    if (dlg.open) dlg.addEventListener("close", go, {once: true}); else go();
+  }).catch(() => {});
+}
+checkUpdate(); setInterval(checkUpdate, 30 * 60000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  checkUpdate();
   if (!document.getElementById("dlg").open) render();
   if (sharedOn() && (!es || es.readyState === 2)) connect(); else if (sharedOn()) sendSync(false);
 });
