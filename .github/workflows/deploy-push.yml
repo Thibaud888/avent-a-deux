@@ -1,0 +1,65 @@
+name: Déployer le serveur de notifications
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["push/worker.js", "push/wrangler.toml", "push/deploy.txt", ".github/workflows/deploy-push.yml"]
+permissions:
+  contents: write
+concurrency: deploy-push
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      API: https://api.cloudflare.com/client/v4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Vérifier les secrets
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "État : secrets manquants (CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID)" > push/status.txt
+            echo "::error::Secrets Cloudflare manquants"; exit 1
+          fi
+          curl -sf -H "Authorization: Bearer $CF_TOKEN" "$API/user/tokens/verify" | jq -e '.success' >/dev/null || { echo "::error::Jeton Cloudflare invalide"; exit 1; }
+      - name: Sous-domaine workers.dev
+        run: |
+          SUB=$(curl -s -H "Authorization: Bearer $CF_TOKEN" "$API/accounts/$CF_ACCOUNT/workers/subdomain" | jq -r '.result.subdomain // empty')
+          if [ -z "$SUB" ]; then
+            SUB="avent-$(openssl rand -hex 3)"
+            curl -sf -X PUT -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" \
+              "$API/accounts/$CF_ACCOUNT/workers/subdomain" -d "{\"subdomain\":\"$SUB\"}" | jq -e '.success' >/dev/null
+          fi
+          echo "SUB=$SUB" >> "$GITHUB_ENV"
+      - name: Espace de stockage KV
+        run: |
+          ID=$(curl -s -H "Authorization: Bearer $CF_TOKEN" "$API/accounts/$CF_ACCOUNT/storage/kv/namespaces?per_page=100" | jq -r '.result[] | select(.title=="avent-push-kv") | .id' | head -1)
+          if [ -z "$ID" ]; then
+            ID=$(curl -s -X POST -H "Authorization: Bearer $CF_TOKEN" -H "Content-Type: application/json" \
+              "$API/accounts/$CF_ACCOUNT/storage/kv/namespaces" -d '{"title":"avent-push-kv"}' | jq -r '.result.id')
+          fi
+          [ -n "$ID" ] && [ "$ID" != "null" ] || { echo "::error::Création du KV impossible"; exit 1; }
+          sed -i "s/__KV_ID__/$ID/" push/wrangler.toml
+      - name: Déployer le Worker
+        working-directory: push
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 deploy
+      - name: Vérifier et enregistrer l'adresse
+        run: |
+          URL="https://avent-push.$SUB.workers.dev"
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            if curl -sf "$URL/vapid" | jq -e '.key' >/dev/null; then OK=1; break; fi; sleep 10
+          done
+          [ -n "$OK" ] || { echo "::error::Le Worker ne répond pas encore sur $URL"; exit 1; }
+          echo "$URL" > push/url.txt
+          sed -i "s#^const PUSH = \"[^\"]*\";#const PUSH = \"$URL\";#" sw.js
+          sed -i "s#const PUSH = \"[^\"]*\";#const PUSH = \"$URL\";#" index.html
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add push/url.txt sw.js index.html
+          git commit -m "Serveur de notifications en ligne : $URL" || true
+          git push
