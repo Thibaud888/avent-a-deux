@@ -308,7 +308,7 @@ function renderWho() {
       e.preventDefault();
       const k = keyOf(inp.value, pick);
       if (checkOf(k) !== DATA.check[pick]) { w.querySelector("#err").textContent = "Ce code ne correspond pas. Vérifie-le et réessaie."; return; }
-      me = {p: pick, k}; store.set("me", me); pick = null; loadShare(); render(); connect();
+      me = {p: pick, k}; store.set("me", me); pick = null; loadShare(); render(); connect(); autoNotif();
     };
   }
 }
@@ -509,7 +509,7 @@ function settingsNotif(err) {
   const row = document.getElementById("notifRow"), cb = document.getElementById("optNotif"), hint = document.getElementById("notifHint");
   row.hidden = !pushCapable() && !(PUSH && isIOSdev());
   if (row.hidden) return;
-  cb.checked = store.get("notif." + me.p, false) && "Notification" in window && Notification.permission === "granted";
+  cb.checked = store.get("notif." + me.p, true) && "Notification" in window && Notification.permission === "granted";
   if (isIOSdev() && !isStandalone()) { cb.disabled = true; hint.textContent = "Installe d'abord l'app sur l'écran d'accueil (Partager → Sur l'écran d'accueil), puis ouvre-la depuis l'icône."; return; }
   if (!sharedOn()) { cb.disabled = true; hint.textContent = "Active d'abord les essais partagés."; return; }
   if ("Notification" in window && Notification.permission === "denied") { cb.disabled = true; hint.textContent = "Notifications bloquées : autorise-les pour cette app dans les réglages du téléphone."; return; }
@@ -520,6 +520,15 @@ function notifyOther(cid) {
   if (!PUSH || !sharedOn()) return;
   const c = cells[cid], label = c.day ? fmtDay(c.day) : "Case d'essai " + cid.slice(1);
   pushPost("/notify", {auth: pushAuth(), who: me.p, cell: cid, label}).catch(() => {});
+}
+// Notifications activées par défaut : abonnement silencieux si déjà autorisé,
+// sinon la demande d'autorisation apparaît au premier appui dans l'app.
+function autoNotif() {
+  if (!me || !share || !pushCapable() || !sharedOn() || !store.get("notif." + me.p, true)) return;
+  if (Notification.permission === "granted") { subscribePush().then(() => store.set("notif." + me.p, true)).catch(() => {}); return; }
+  if (Notification.permission !== "default" || (isIOSdev() && !isStandalone())) return;
+  const ask = () => { document.removeEventListener("pointerup", ask, true); if (Notification.permission === "default" && store.get("notif." + me.p, true)) setNotif(true); };
+  document.addEventListener("pointerup", ask, true);
 }
 function openCell(id) {
   if (!me || !cells[id] || !isOpenable(cells[id])) return;
@@ -622,7 +631,7 @@ document.getElementById("optNotif").onchange = async e => {
 };
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.open) openCell(e.data.open); });
 loadShare(); decor(); render(); connect();
-if (me && share && pushCapable() && store.get("notif." + me.p, false) && Notification.permission === "granted") subscribePush().catch(() => {});
+autoNotif();
 { const h = location.hash.slice(1); if (/^(d\d{1,2}|e[12])$/.test(h)) setTimeout(() => { openCell(h); history.replaceState(null, "", location.pathname); }, 400); }
 /* ---------- app : installation et hors ligne ---------- */
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
