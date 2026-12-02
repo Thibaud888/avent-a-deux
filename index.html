@@ -184,7 +184,9 @@ dialog::backdrop{background:rgba(4,18,13,.72);backdrop-filter:blur(3px)}
 <dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
 <dialog id="set"><div class="dlg"><button class="x" aria-label="Fermer" id="setX">×</button><h3>Réglages</h3>
  <label class="sw"><span>Essais partagés</span><input type="checkbox" id="optShare"></label>
- <p class="hint" id="optHint"></p></div></dialog>
+ <p class="hint" id="optHint"></p>
+ <div id="notifRow" hidden><label class="sw" style="margin-top:14px"><span>Notifications</span><input type="checkbox" id="optNotif"></label>
+ <p class="hint" id="notifHint"></p></div></div></dialog>
 <div id="toast" role="status"></div>
 
 <script>
@@ -408,7 +410,7 @@ function recordTry(cid, g, ok) {
   const mine = (tries[cid] || []).filter(x => x.w === me.p);
   if (mine.length && mine[mine.length - 1].g === g) return;
   const t = {c: cid, w: me.p, g, ts: Date.now(), ok};
-  if (addTry(t)) { triesChanged([cid], true); publish({k: "try", ...t}); }
+  if (addTry(t)) { triesChanged([cid], true); publish({k: "try", ...t}); notifyOther(cid); }
 }
 function sendSync(force) {
   if (!sharedOn() || (!force && Date.now() - lastSync < 20000)) return;
@@ -476,10 +478,60 @@ function refreshDots() {
     d.classList.toggle("news", n > store.get("seen." + (me && me.p) + "." + id, 0));
   });
 }
+/* ---------- notifications (Web Push via le Worker) ---------- */
+const PUSH = "";
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOSdev = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const pushCapable = () => !!(PUSH && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+const pushAuth = () => hex(sha256(enc8(share.S + "|push")));
+const b64uBytes = s => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const pushPost = (path, body) => fetch(PUSH + path, {method: "POST", body: JSON.stringify(body), keepalive: true});
+async function subscribePush() {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) { const {key} = await (await fetch(PUSH + "/vapid")).json(); sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64uBytes(key)}); }
+  const r = await pushPost("/subscribe", {auth: pushAuth(), who: me.p, sub: sub.toJSON()});
+  if (!r.ok) throw new Error("subscribe");
+}
+async function setNotif(on) {
+  try {
+    if (on) {
+      if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") return false;
+      await subscribePush();
+    } else {
+      const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+      if (sub) { pushPost("/unsubscribe", {auth: pushAuth(), who: me.p, endpoint: sub.endpoint}).catch(() => {}); await sub.unsubscribe(); }
+    }
+    store.set("notif." + me.p, on); return true;
+  } catch (e) { return false; }
+}
+function settingsNotif(err) {
+  const row = document.getElementById("notifRow"), cb = document.getElementById("optNotif"), hint = document.getElementById("notifHint");
+  row.hidden = !pushCapable() && !(PUSH && isIOSdev());
+  if (row.hidden) return;
+  cb.checked = store.get("notif." + me.p, false) && "Notification" in window && Notification.permission === "granted";
+  if (isIOSdev() && !isStandalone()) { cb.disabled = true; hint.textContent = "Installe d'abord l'app sur l'écran d'accueil (Partager → Sur l'écran d'accueil), puis ouvre-la depuis l'icône."; return; }
+  if (!sharedOn()) { cb.disabled = true; hint.textContent = "Active d'abord les essais partagés."; return; }
+  if ("Notification" in window && Notification.permission === "denied") { cb.disabled = true; hint.textContent = "Notifications bloquées : autorise-les pour cette app dans les réglages du téléphone."; return; }
+  cb.disabled = false;
+  hint.textContent = err === null ? "Impossible d'activer les notifications pour l'instant. Réessaie avec du réseau." : "Être prévenu quand " + NAMES[otherP()] + " fait un essai, même app fermée.";
+}
+function notifyOther(cid) {
+  if (!PUSH || !sharedOn()) return;
+  const c = cells[cid], label = c.day ? fmtDay(c.day) : "Case d'essai " + cid.slice(1);
+  pushPost("/notify", {auth: pushAuth(), who: me.p, cell: cid, label}).catch(() => {});
+}
+function openCell(id) {
+  if (!me || !cells[id] || !isOpenable(cells[id])) return;
+  const dlg = document.getElementById("dlg"); if (dlg.open) dlg.close();
+  const btn = document.querySelector(`.door[data-id="${id}"]`); if (btn) openDoor(btn);
+}
+
 function openSettings() {
   const dlg = document.getElementById("set"), cb = document.getElementById("optShare");
   cb.checked = store.get("shareOn." + me.p, true);
   document.getElementById("optHint").textContent = "Voir en direct les essais de " + NAMES[otherP()] + " pour trouver ta moitié, et lui montrer les tiens.";
+  settingsNotif();
   dlg.showModal ? dlg.showModal() : dlg.setAttribute("open", "");
 }
 
@@ -558,12 +610,20 @@ document.getElementById("dlg").addEventListener("click", e => { if (e.target.id 
 document.getElementById("dlg").addEventListener("close", () => { curCell = null; });
 document.getElementById("set").addEventListener("click", e => { if (e.target.id === "set") e.target.close(); });
 document.getElementById("setX").onclick = () => document.getElementById("set").close();
-document.getElementById("optShare").onchange = e => {
+document.getElementById("optShare").onchange = async e => {
   store.set("shareOn." + me.p, e.target.checked);
-  if (e.target.checked) connect(); else disconnect();
-  refreshDots();
+  if (e.target.checked) connect(); else { disconnect(); if (store.get("notif." + me.p, false)) await setNotif(false); }
+  refreshDots(); settingsNotif();
 };
+document.getElementById("optNotif").onchange = async e => {
+  const cb = e.target; cb.disabled = true;
+  const ok = await setNotif(cb.checked);
+  cb.checked = ok ? cb.checked : !cb.checked; cb.disabled = false; settingsNotif(ok ? "" : null);
+};
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.open) openCell(e.data.open); });
 loadShare(); decor(); render(); connect();
+if (me && share && pushCapable() && store.get("notif." + me.p, false) && Notification.permission === "granted") subscribePush().catch(() => {});
+{ const h = location.hash.slice(1); if (/^(d\d{1,2}|e[12])$/.test(h)) setTimeout(() => { openCell(h); history.replaceState(null, "", location.pathname); }, 400); }
 /* ---------- app : installation et hors ligne ---------- */
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const ua = navigator.userAgent, isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), isMobile = isIOS || /android/i.test(ua);
@@ -582,7 +642,7 @@ document.getElementById("instGo").onclick = async () => { if (!deferred) return;
 document.getElementById("instNo").onclick = () => { store.set("noinstall", true); document.getElementById("install").hidden = true; };
 addEventListener("appinstalled", () => { document.getElementById("install").hidden = true; });
 showInstall();
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1")) navigator.serviceWorker.register("sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (!document.getElementById("dlg").open) render();
