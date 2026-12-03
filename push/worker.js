@@ -93,7 +93,7 @@ export default {
       }
       if (url.pathname === "/notify" && who) {
         const to = who === "t" ? "m" : "t";
-        const ev = {from: who, fromName: NAMES[who], cell: String(b.cell || "").slice(0, 8), label: String(b.label || "").slice(0, 60), ts: Date.now()};
+        const ev = {from: who, fromName: NAMES[who], cell: String(b.cell || "").slice(0, 8), label: String(b.label || "").slice(0, 60), ok: !!b.ok, g: String(b.g || "").slice(0, 1500), ts: Date.now()};
         await env.SUBS.put("last:" + to, JSON.stringify(ev));
         const k = await vapid(env), list = await getList(env, to), keep = [];
         let sent = 0; const sts = [];
