@@ -1,4 +1,4 @@
-const V = "avent-v11";
+const V = "avent-v12";
 const PUSH = "https://avent-push.thibaud-trolliet.workers.dev";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png", "icons/badge-96.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
