@@ -685,7 +685,7 @@ function decor() {
 
 document.addEventListener("click", e => { const d = e.target.closest(".door"); if (d) openDoor(d); });
 document.getElementById("dlg").addEventListener("click", e => { if (e.target.id === "dlg") e.target.close(); });
-document.getElementById("dlg").addEventListener("close", () => { curCell = null; });
+document.getElementById("dlg").addEventListener("close", () => { curCell = null; refreshDots(); });
 document.getElementById("set").addEventListener("click", e => { if (e.target.id === "set") e.target.close(); });
 document.getElementById("setX").onclick = () => document.getElementById("set").close();
 document.getElementById("optShare").onchange = async e => {
@@ -722,7 +722,7 @@ addEventListener("appinstalled", () => { document.getElementById("install").hidd
 showInstall();
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1")) navigator.serviceWorker.register("sw.js").catch(() => {});
 /* ---------- mise à jour automatique : recharge l'app quand une nouvelle version est en ligne ---------- */
-const BUILD = "9ad7836f61e2";
+const BUILD = "8816500f96bc";
 let updChecked = 0;
 function checkUpdate() {
   if (Date.now() - updChecked < 60000 || location.protocol !== "https:") return;
